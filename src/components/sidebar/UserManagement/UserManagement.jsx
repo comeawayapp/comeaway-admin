@@ -2,7 +2,7 @@ import { useState, useEffect, useContext, useCallback } from "react";
 import ReactPaginate from "react-paginate";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { FaEye, FaTrash, FaSearch } from "react-icons/fa";
+import { FaEye, FaTrash, FaSearch, FaDownload } from "react-icons/fa";
 import { AuthContext } from "../../../context/authContext";
 import {
   getAllUsers,
@@ -29,7 +29,22 @@ const UserManagement = () => {
   const [fetchError, setFetchError] = useState("");
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
   const [userToDelete, setUserToDelete] = useState(null);
+  const [sortBy, setSortBy] = useState("createdAt");
+  const [sortOrder, setSortOrder] = useState("desc");
+  const [exportLoading, setExportLoading] = useState(false);
   const itemsPerPage = 20;
+
+  // Helper function to format date as "Dec 3, 2026"
+  const formatDateOnly = (value) => {
+    if (!value) return "Never";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Never";
+    return date.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  };
 
   // console.log(subscriptionHistory);
 
@@ -46,14 +61,17 @@ const UserManagement = () => {
 
       return () => clearTimeout(timeoutId);
     }
-  }, [accessToken, userNameSearch, userTypeFilter]);
+  }, [accessToken, userNameSearch, userTypeFilter, sortBy, sortOrder]);
 
   const fetchUsers = useCallback(async () => {
     setFetching(true);
     setFetchError("");
 
     try {
-      const queryParams = {};
+      const queryParams = {
+        sortBy,
+        sortOrder,
+      };
 
       if (userNameSearch.trim()) {
         queryParams.query = userNameSearch.trim();
@@ -72,7 +90,25 @@ const UserManagement = () => {
     } finally {
       setFetching(false);
     }
-  }, [accessToken, userNameSearch, userTypeFilter]);
+  }, [accessToken, userNameSearch, userTypeFilter, sortBy, sortOrder]);
+
+  const handleSort = useCallback(
+    (field) => {
+      if (field !== "createdAt" && field !== "lastActive") return;
+      if (sortBy === field) {
+        setSortOrder((prevOrder) => (prevOrder === "asc" ? "desc" : "asc"));
+        return;
+      }
+      setSortBy(field);
+      setSortOrder("desc");
+    },
+    [sortBy]
+  );
+
+  const sortIndicator = (field) => {
+    if (sortBy !== field) return "";
+    return sortOrder === "asc" ? " ▲" : " ▼";
+  };
 
   const handleDeleteUser = (userId) => {
     const user = userData.find((u) => u._id === userId);
@@ -202,6 +238,42 @@ const UserManagement = () => {
 
   const filteredSubscriptionHistory = subscriptionHistory;
 
+  const handleExportData = async () => {
+    setExportLoading(true);
+    try {
+      const csvContent = [
+        "Email,First Name,Last Name,Status,Type,Activation Method,Created,Last Active",
+        ...userData.map((user) =>
+          [
+            user.email,
+            `"${user.firstname}"`,
+            `"${user.lastname}"`,
+            user.status,
+            user.userType || "Standard",
+            user.activationMethod || "None",
+            formatDateOnly(user.createdAt),
+            formatDateOnly(user.lastActive),
+          ].join(",")
+        ),
+      ].join("\n");
+
+      const blob = new Blob([csvContent], { type: "text/csv" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `users-${new Date().toISOString().split("T")[0]}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+      toast.success("Data exported successfully");
+    } catch {
+      toast.error("Error exporting data");
+    } finally {
+      setExportLoading(false);
+    }
+  };
+
   const offset = currentPage * itemsPerPage;
   const currentPageData = Array.isArray(userData)
     ? userData.slice(offset, offset + itemsPerPage)
@@ -253,6 +325,16 @@ const UserManagement = () => {
                   >
                     {selectedUser.userType}
                   </span>
+                </p>
+              </div>
+              <div className="mb-4">
+                <p className="text-lg">
+                  <strong>Created:</strong> {formatDateOnly(selectedUser.createdAt)}
+                </p>
+              </div>
+              <div className="mb-4">
+                <p className="text-lg">
+                  <strong>Last Active:</strong> {formatDateOnly(selectedUser.lastActive)}
                 </p>
               </div>
             </div>
@@ -399,6 +481,14 @@ const UserManagement = () => {
                 <option value="pro">Pro</option>
               </select>
             </div>
+            <button
+              onClick={handleExportData}
+              disabled={exportLoading}
+              className="btn btn-primary"
+            >
+              <FaDownload />
+              {exportLoading ? "Exporting..." : "Export CSV"}
+            </button>
           </div>
           <div className="table-wrap">
             <table className="data-table">
@@ -423,6 +513,26 @@ const UserManagement = () => {
                     Activation Method
                   </th>
                   <th>
+                    <button
+                      type="button"
+                      onClick={() => handleSort("createdAt")}
+                      className="font-semibold hover:text-blue-700"
+                      title="Sort by created date"
+                    >
+                      Created{sortIndicator("createdAt")}
+                    </button>
+                  </th>
+                  <th>
+                    <button
+                      type="button"
+                      onClick={() => handleSort("lastActive")}
+                      className="font-semibold hover:text-blue-700"
+                      title="Sort by last active"
+                    >
+                      Last Active{sortIndicator("lastActive")}
+                    </button>
+                  </th>
+                  <th>
                     Actions
                   </th>
                 </tr>
@@ -430,19 +540,19 @@ const UserManagement = () => {
               <tbody>
                 {fetching ? (
                   <tr>
-                    <td colSpan={6} className="empty-state">
+                    <td colSpan={9} className="empty-state">
                       Loading users...
                     </td>
                   </tr>
                 ) : fetchError ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-4 text-red-500">
+                    <td colSpan={9} className="text-center py-4 text-red-500">
                       {fetchError}
                     </td>
                   </tr>
                 ) : currentPageData.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="empty-state">
+                    <td colSpan={9} className="empty-state">
                       No users found.
                     </td>
                   </tr>
@@ -484,6 +594,12 @@ const UserManagement = () => {
                       </td>
                       <td>
                         {user.activationMethod}
+                      </td>
+                      <td>
+                        {formatDateOnly(user.createdAt)}
+                      </td>
+                      <td>
+                        {formatDateOnly(user.lastActive)}
                       </td>
                       <td className="cell-actions">
                         <div className="flex gap-2 justify-end">
